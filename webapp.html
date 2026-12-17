@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tug of War</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #172720;
+      color: #f8f3df;
+      font-family: system-ui, sans-serif;
+    }
+
+    main { width: min(100%, 760px); }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2.6rem, 10vw, 5.5rem);
+      line-height: 1;
+      letter-spacing: -.07em;
+    }
+
+    .instructions { color: #dbdfc9; }
+
+    .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .levels button {
+      padding: 9px 14px;
+      border: 1px solid #99ae82;
+      background: transparent;
+      color: inherit;
+    }
+    .levels button[aria-pressed="true"] { background: #ffe38a; color: #172720; }
+    .levels button:disabled { cursor: default; }
+    .levels button:disabled[aria-pressed="false"] { opacity: .6; }
+
+    .teams {
+      display: flex;
+      justify-content: space-between;
+      margin: 32px 0 8px;
+      font-weight: 750;
+    }
+
+    .player { color: #ffe38a; }
+    .computer { color: #ffad99; }
+
+    .field {
+      position: relative;
+      height: clamp(150px, 28vw, 220px);
+      isolation: isolate;
+      overflow: hidden;
+      border: 2px solid #99ae82;
+      border-radius: 16px;
+      background: repeating-linear-gradient(
+        90deg, #365740 0 12.5%, #3c6148 12.5% 25%
+      );
+    }
+
+    .line {
+      position: absolute;
+      inset-block: 12%;
+      border-left: 2px dashed #e8eed0;
+    }
+
+    .left { left: 15%; }
+    .center { left: 50%; opacity: .55; }
+    .right { left: 85%; }
+
+    .rope {
+      position: absolute;
+      inset: calc(50% - 5px) 0 auto;
+      height: 10px;
+      background: repeating-linear-gradient(120deg, #edcc91 0 6px, #bb8d52 6px 10px);
+      border-block: 1px solid #725335;
+    }
+
+    .flag {
+      position: absolute;
+      top: 50%;
+      left: var(--flag-position, 50%);
+      width: 22px;
+      height: 46px;
+      transform: translate(-50%, -23%);
+      background: #ffe38a;
+      clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+      transition: left 100ms ease-out;
+    }
+
+    .game-status {
+      min-height: 1.6em;
+      font-size: clamp(1rem, 4vw, 1.4rem);
+      font-weight: 750;
+    }
+
+    button {
+      padding: 12px 24px;
+      border: 0;
+      border-radius: 8px;
+      background: #ffe38a;
+      color: #172720;
+      font: inherit;
+      font-weight: 750;
+      cursor: pointer;
+    }
+
+    #mode, #challenges {
+      margin-top: 12px;
+      padding: 9px 14px;
+      border: 1px solid #ffe38a;
+      color: #ffe38a;
+      background: transparent;
+    }
+    #mode[aria-pressed="true"], #challenges[aria-pressed="true"] { background: #ffe38a; color: #172720; }
+    #field.challenge { border-color: #ffad66; }
+    #field.challenge + .game-status { color: #ffbe80; }
+    @media (max-width: 420px) { .game-status { min-height: 3em; } }
+
+    .back-link { color: #ffe38a; text-underline-offset: 3px; }
+
+    button:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flag { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Tug of War</h1>
+    <button id="mode" type="button" aria-pressed="false">2 players: Off</button>
+    <p id="duel-help" class="instructions" hidden>Share one keyboard. Player 1 taps <kbd>A</kbd> to pull left. Player 2 taps <kbd>L</kbd> to pull right. The first tap starts the round. Holding a key only counts once.</p>
+    <div id="solo">
+    <p class="instructions">Press <kbd>Space</kbd> to start, then tap it repeatedly to pull the flag past your line on the left. You can also use the on-screen button.</p>
+    <div class="levels" role="group" aria-label="Difficulty">
+      <strong>Difficulty</strong>
+      <button type="button" data-pull="3" aria-pressed="false">Easy</button>
+      <button type="button" data-pull="6" aria-pressed="true">Medium</button>
+      <button type="button" data-pull="11" aria-pressed="false">Hard</button>
+      <button type="button" data-pull="14" aria-pressed="false">Expert</button>
+    </div>
+    <button id="challenges" type="button" aria-pressed="false">Random challenges: Off</button>
+    </div>
+    <div class="teams">
+      <span class="player">Your side</span>
+      <span class="computer">Computer</span>
+    </div>
+    <div class="field" id="field" aria-hidden="true">
+      <div class="line left"></div>
+      <div class="line center"></div>
+      <div class="line right"></div>
+      <div class="rope"></div>
+      <div class="flag"></div>
+    </div>
+    <p class="game-status" id="status" role="status">Ready to play?</p>
+    <button id="action" type="button">Start game</button>
+    <p><a class="back-link" href="fromscratch.html">About me</a></p>
+  </main>
+
+  <script>
+    const field = document.querySelector("#field");
+    const gameStatus = document.querySelector("#status");
+    const action = document.querySelector("#action");
+    const winningDistance = 100;
+    let position = 0;
+    let opponentTimer = null;
+
+    const toggle = document.querySelector("#challenges");
+    const challenges = [
+      { message: "Slippery rope! Weaker pulls", strength: 6, bonus: 0 },
+      { message: "Computer surge! Pull faster", strength: 9, bonus: 4 },
+      { message: "Lost footing! Flag slips back", strength: 9, bonus: 0, slip: 12 }
+    ];
+    let enabled = false;
+    let challenge = null;
+    let ticksLeft = 0;
+
+    function clearChallenge() {
+      challenge = null;
+      ticksLeft = 3 + Math.floor(Math.random() * 4);
+      field.classList.remove("challenge");
+      if (opponentTimer !== null) gameStatus.textContent = "Keep pulling!";
+    }
+
+    toggle.addEventListener("click", () => {
+      enabled = !enabled;
+      toggle.setAttribute("aria-pressed", enabled);
+      toggle.textContent = "Random challenges: " + (enabled ? "On" : "Off");
+      clearChallenge();
+      action.focus({ preventScroll: true });
+    });
+
+    // Use the existing 300 ms game clock so effects stop with the round.
+    function computerTurn(pull) {
+      let slip = 0;
+      if (enabled && --ticksLeft <= 0) {
+        if (challenge) {
+          clearChallenge();
+        } else {
+          challenge = challenges[Math.floor(Math.random() * challenges.length)];
+          ticksLeft = 3;
+          slip = challenge.slip || 0;
+          gameStatus.textContent = challenge.message;
+          field.classList.add("challenge");
+        }
+      }
+      moveFlag(pull + slip + (challenge ? challenge.bonus : 0));
+    }
+
+    const levels = document.querySelectorAll(".levels button");
+    levels.forEach(level => {
+      level.addEventListener("click", () => {
+        levels.forEach(option => option.setAttribute("aria-pressed", option === level));
+      });
+    });
+
+    const mode = document.querySelector("#mode");
+    let duel = false;
+
+    function resetRound() {
+      window.clearInterval(opponentTimer);
+      opponentTimer = null;
+      clearChallenge();
+      levels.forEach(level => level.disabled = false);
+      position = 0;
+      moveFlag(0);
+      gameStatus.textContent = duel ? "Tap A or L to begin" : "Ready to play?";
+      action.textContent = duel ? "Reset flag" : "Start game";
+    }
+
+    mode.addEventListener("click", () => {
+      duel = !duel;
+      mode.setAttribute("aria-pressed", duel);
+      mode.textContent = "2 players: " + (duel ? "On" : "Off");
+      document.querySelector("#solo").hidden = duel;
+      document.querySelector("#duel-help").hidden = !duel;
+      document.querySelector(".player").textContent = duel ? "Player 1 (A)" : "Your side";
+      document.querySelector(".computer").textContent = duel ? "Player 2 (L)" : "Computer";
+      resetRound();
+      action.focus({ preventScroll: true });
+    });
+
+    function moveFlag(distance) {
+      position = Math.max(-winningDistance, Math.min(winningDistance, position + distance));
+      field.style.setProperty("--flag-position", (50 + position * 0.35) + "%");
+
+      if (Math.abs(position) === winningDistance) {
+        window.clearInterval(opponentTimer);
+        opponentTimer = null;
+        clearChallenge();
+        levels.forEach(level => level.disabled = false);
+        gameStatus.textContent = duel
+          ? (position < 0 ? "Player 1 wins!" : "Player 2 wins!")
+          : (position < 0 ? "You win" : "You lose");
+        action.textContent = "Reset flag";
+      }
+    }
+
+    function play() {
+      if (opponentTimer !== null) {
+        moveFlag(challenge ? -challenge.strength : -9);
+        return;
+      }
+
+      if (duel || Math.abs(position) === winningDistance) return resetRound();
+      gameStatus.textContent = "Keep pulling!";
+      action.textContent = "Pull";
+      const selected = document.querySelector('.levels [aria-pressed="true"]');
+      const pull = Number(selected.dataset.pull);
+      levels.forEach(level => level.disabled = true);
+      action.focus({ preventScroll: true });
+      clearChallenge();
+      opponentTimer = window.setInterval(() => computerTurn(pull), 300);
+    }
+
+    action.addEventListener("click", play);
+    document.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (duel) {
+        if (event.code !== "KeyA" && event.code !== "KeyL") return;
+        event.preventDefault();
+        if (event.repeat || Math.abs(position) === winningDistance) return;
+        gameStatus.textContent = "Keep pulling!";
+        moveFlag(event.code === "KeyA" ? -9 : 9);
+        return;
+      }
+      if (event.target === toggle || event.target === mode || event.code !== "Space") return;
+      event.preventDefault();
+      if (!event.repeat) {
+        play();
+      }
+    });
+  </script>
+</body>
+</html>
